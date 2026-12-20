@@ -1,5 +1,6 @@
 #include "configuration.h"
 #if HAS_SCREEN
+#include "ModernViewData.h"
 #include "ClockRenderer.h"
 #include "gps/RTC.h"
 #include "graphics/ScreenFonts.h"
@@ -139,6 +140,25 @@ void drawVerticalSegment(OLEDDisplay *display, int x, int y, int width, int heig
 
 void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        char battery[12], timeText[16] = "--:--", date[24] = "";
+        ModernViews::batteryText(battery);
+        const uint32_t time = getValidTime(RTCQuality::RTCQualityDevice, true);
+        if (time) {
+            int hour, minute, second;
+            decomposeTime(time, hour, minute, second);
+            if (config.display.use_12h_clock)
+                snprintf(timeText, sizeof(timeText), "%d:%02d %s", hour % 12 ? hour % 12 : 12, minute,
+                         hour >= 12 ? "PM" : "AM");
+            else
+                snprintf(timeText, sizeof(timeText), "%02d:%02d", hour, minute);
+            UIRenderer::formatDateTime(date, sizeof(date), time, display, false);
+        }
+        ModernViews::clock({display, x, y}, battery, timeText, date);
+        return;
+    }
+#endif
     display->clear();
     display->setTextAlignment(TEXT_ALIGN_LEFT);
 

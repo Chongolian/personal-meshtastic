@@ -46,7 +46,7 @@ std::vector<std::string> generateLines(OLEDDisplay *display, const char *headerS
 
 // Function to calculate heights for each line
 std::vector<int> calculateLineHeights(const std::vector<std::string> &lines, const Emote *emotes,
-                                      const std::vector<bool> &isHeaderVec);
+                                      const std::vector<bool> &isHeaderVec, int fontHeight = 0);
 
 // Reset scroll state when new messages arrive
 void resetScrollState();

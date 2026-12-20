@@ -1,12 +1,14 @@
 #include "UptimeClock.h"
 #include "configuration.h"
 #if HAS_SCREEN
+#include "ModernViewData.h"
 #include "CompassRenderer.h"
 #include "GPSStatus.h"
 #include "MeshRadio.h"
 #include "MeshService.h"
 #include "NodeDB.h"
 #include "NodeListRenderer.h"
+#include "NotificationRenderer.h"
 #if !MESHTASTIC_EXCLUDE_STATUS
 #include "modules/StatusMessageModule.h"
 #endif
@@ -779,6 +781,22 @@ void UIRenderer::drawFavoriteNode(OLEDDisplay *display, OLEDDisplayUiState *stat
     }
 #endif
     currentFavoriteNodeNum = node->num;
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        char battery[12], age[24], heard[40], snr[20] = "--", distance[24], bearing[16];
+        ModernViews::batteryText(battery);
+        ModernViews::ageText(node->last_heard, age, sizeof(age));
+        snprintf(heard, sizeof(heard), "Last heard: %s", age);
+        if (node->last_heard && !nodeInfoLiteViaMqtt(node))
+            snprintf(snr, sizeof(snr), "%+.1f dB", node->snr);
+        ModernViews::peerPosition(node, distance, sizeof(distance), bearing, sizeof(bearing));
+        const char *name = config.display.use_long_node_name && node->long_name[0] ? node->long_name : node->short_name;
+        char id[12];
+        snprintf(id, sizeof(id), "!%08x", node->num);
+        ModernViews::favorite({display, x, y}, battery, name[0] ? name : id, heard, snr, distance);
+        return;
+    }
+#endif
     // === Create the shortName and title string ===
     const char *shortName = (nodeInfoLiteHasUser(node) && node->short_name[0]) ? node->short_name : "Node";
     char titlestr[40];
@@ -1323,8 +1341,182 @@ void UIRenderer::drawFavoriteNode(OLEDDisplay *display, OLEDDisplayUiState *stat
 // ****************************
 // *        Home Frame        *
 // ****************************
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
+{
+    using namespace TFTPalette;
+    constexpr uint16_t navy = rgb565(10, 16, 29);
+    constexpr uint16_t header = rgb565(16, 26, 43);
+    constexpr uint16_t mint = rgb565(151, 244, 196);
+    constexpr uint16_t muted = rgb565(181, 201, 219);
+    constexpr uint16_t amber = rgb565(255, 203, 91);
+    constexpr uint16_t divider = rgb565(48, 68, 87);
+    auto region = [&](int left, int top, int width, int height, uint16_t fg, uint16_t bg = rgb565(10, 16, 29)) {
+        registerTFTColorRegionDirect(x + left, y + top, width, height, fg, bg);
+    };
+    auto right = [&](int edge, int top, const char *value) {
+        display->drawString(x + edge - display->getStringWidth(value), y + top, value);
+    };
+    display->setColor(WHITE);
+    display->setTextAlignment(TEXT_ALIGN_LEFT);
+    region(0, 0, 240, 135, White);
+    region(0, 0, 240, 22, White, header);
+    display->drawHorizontalLine(x, y + 22, 240);
+    display->drawVerticalLine(x + 120, y + 29, 60);
+    display->drawHorizontalLine(x + 6, y + 92, 228);
+    display->drawHorizontalLine(x + 6, y + 116, 228);
+    region(0, 22, 240, 1, divider);
+    region(120, 29, 1, 60, divider);
+    region(6, 92, 228, 1, divider);
+    region(6, 116, 228, 1, divider);
+
+    char text[48];
+    display->setFont(FONT_SMALL_LOCAL);
+    const bool hasBattery = powerStatus && powerStatus->getHasBattery();
+    if (hasBattery) {
+        const int percent = powerStatus->getBatteryChargePercent();
+        const int fill = computeChannelUtilizationFill(percent, 12);
+        display->drawRect(x + 6, y + 7, 16, 9);
+        display->fillRect(x + 22, y + 9, 2, 5);
+        if (fill > 0)
+            display->fillRect(x + 8, y + 9, fill, 5);
+        region(6, 7, 18, 9, percent < 20 ? amber : mint, header);
+        snprintf(text, sizeof(text), powerStatus->getIsCharging() ? "%d%%+" : "%d%%", percent);
+        display->drawString(x + 28, y + 5, text);
+    } else {
+        display->drawString(x + 6, y + 5, powerStatus && powerStatus->getHasUSB() ? "USB" : "--");
+    }
+
+    const uint32_t time = getValidTime(RTCQuality::RTCQualityDevice, true);
+    if (time) {
+        int hour, minute, second;
+        decomposeTime(time, hour, minute, second);
+        if (config.display.use_12h_clock)
+            snprintf(text, sizeof(text), "%d:%02d%c", hour % 12 == 0 ? 12 : hour % 12, minute, hour >= 12 ? 'p' : 'a');
+        else
+            snprintf(text, sizeof(text), "%d:%02d", hour, minute);
+        right(234, 5, text);
+    }
+    if (hasUnreadMessage) {
+        display->drawRect(x + 183, y + 7, 12, 8);
+        display->drawLine(x + 184, y + 8, x + 189, y + 11);
+        display->drawLine(x + 193, y + 8, x + 189, y + 11);
+        region(183, 7, 12, 8, amber, header);
+    }
+    char shortName[24];
+    display->setFont(FONT_SMALL);
+    UIRenderer::truncateStringWithEmotes(display, owner.short_name, shortName, sizeof(shortName), 98);
+    const int nameWidth = display->getStringWidth(shortName);
+    const int nameLeft = std::min((240 - nameWidth) / 2, NavigationWheel::headerX - nameWidth);
+    display->drawString(x + nameLeft, y + 2, shortName);
+
+    display->setFont(FONT_SMALL_LOCAL);
+    display->drawString(x + 7, y + 27, "GPS");
+    display->drawString(x + 128, y + 27, "MESH");
+    region(6, 27, 110, 13, mint);
+    region(127, 27, 107, 13, mint);
+    const char *gpsLabel = "No GPS";
+    text[0] = '\0';
+#if HAS_GPS
+    const auto gpsMode = config.position.gps_mode;
+    const bool fixed = config.position.fixed_position;
+    const bool locked = gpsStatus && gpsStatus->getIsConnected() && gpsStatus->getHasLock();
+    if (fixed || (gpsMode == meshtastic_Config_PositionConfig_GpsMode_ENABLED && locked)) {
+        gpsLabel = fixed ? "Fixed position" : "Fix acquired";
+        const int32_t altitude = gpsStatus ? gpsStatus->getAltitude() : localPosition.altitude;
+        const bool imperial = config.display.units == meshtastic_Config_DisplayConfig_DisplayUnits_IMPERIAL;
+        const long displayedAltitude = imperial ? lround(altitude * METERS_TO_FEET) : altitude;
+        if (fixed)
+            snprintf(text, sizeof(text), "%ld %s", displayedAltitude, imperial ? "ft" : "m");
+        else
+            snprintf(text, sizeof(text), "%u sats  /  %ld %s", static_cast<unsigned>(gpsStatus->getNumSatellites()),
+                     displayedAltitude, imperial ? "ft" : "m");
+    } else if (gpsMode == meshtastic_Config_PositionConfig_GpsMode_ENABLED) {
+        gpsLabel = "Searching";
+    } else if (gpsMode != meshtastic_Config_PositionConfig_GpsMode_NOT_PRESENT) {
+        gpsLabel = "GPS off";
+    }
+#endif
+    display->setFont(FONT_SMALL);
+    display->drawString(x + 7, y + 42, gpsLabel);
+    display->setFont(FONT_SMALL_LOCAL);
+    display->drawString(x + 7, y + 63, text);
+    region(6, 63, 110, 13, muted);
+
+    const int online = nodeStatus ? nodeStatus->getNumOnline() : 0;
+    snprintf(text, sizeof(text), "%d online", online > 0 ? online - 1 : 0);
+    display->setFont(FONT_SMALL);
+    display->drawString(x + 128, y + 42, text);
+    display->setFont(FONT_SMALL_LOCAL);
+    const auto self = nodeDB->getNodeNum();
+    uint32_t newestHeard = 0;
+    char peerName[24] = "";
+    for (size_t i = 0; i < nodeDB->getNumMeshNodes(); ++i) {
+        const auto *node = nodeDB->getMeshNodeByIndex(i);
+        if (node && node->num != self && node->last_heard > newestHeard) {
+            newestHeard = node->last_heard;
+            snprintf(peerName, sizeof(peerName), "%s", node->short_name[0] ? node->short_name : "Peer");
+        }
+    }
+    if (newestHeard) {
+        snprintf(text, sizeof(text), "Last heard: %s", peerName);
+        char clipped[48];
+        UIRenderer::truncateStringWithEmotes(display, text, clipped, sizeof(clipped), 106);
+        display->drawString(x + 128, y + 63, clipped);
+        const uint32_t now = getTime();
+        if (time && now >= newestHeard) {
+            const unsigned minutes = (now - newestHeard) / 60;
+            if (minutes == 0)
+                snprintf(text, sizeof(text), "Just now");
+            else if (minutes < 60)
+                snprintf(text, sizeof(text), "%u min ago", minutes);
+            else if (minutes < 1440)
+                snprintf(text, sizeof(text), "%u h ago", minutes / 60);
+            else
+                snprintf(text, sizeof(text), "%u d ago", minutes / 1440);
+            display->drawString(x + 128, y + 76, text);
+        }
+    } else {
+        display->drawString(x + 128, y + 63, "No peers heard");
+    }
+    region(127, 63, 107, 26, muted);
+
+    if (config.lora.tx_enabled) {
+        display->drawString(x + 7, y + 98, "Channel use");
+        const int utilization = static_cast<int>(airTime->channelUtilizationPercent() + 0.5f);
+        const int percent = utilization < 0 ? 0 : (utilization > 100 ? 100 : utilization);
+        const int fill = computeChannelUtilizationFill(percent, 113);
+        const uint16_t accent = percent >= 60 ? Red : (percent >= 35 ? amber : mint);
+        display->drawRect(x + 79, y + 103, 117, 7);
+        region(79, 103, 117, 7, divider);
+        if (fill > 0) {
+            display->fillRect(x + 81, y + 105, fill, 3);
+            region(81, 105, fill, 3, accent);
+        }
+        snprintf(text, sizeof(text), "%d%%", percent);
+        right(233, 98, text);
+        region(202, 98, 32, 13, accent);
+    } else {
+        display->drawString(x + 7, y + 98, "Transmit disabled");
+        region(6, 98, 228, 13, amber);
+    }
+
+    display->drawString(x + 7, y + 120, myRegion ? myRegion->name : "UNSET");
+    getUptimeStr(millis(), "Up ", text, sizeof(text));
+    right(233, 120, text);
+    region(6, 120, 228, 13, muted);
+    display->setFont(FONT_SMALL);
+}
+#endif
+
 void UIRenderer::drawDeviceFocused(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (SCREEN_WIDTH == 240 && SCREEN_HEIGHT == 135) {
+        drawModernHome(display, x, y);
+        return;
+    }
+#endif
     display->clear();
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     display->setFont(FONT_SMALL);
@@ -1801,6 +1993,40 @@ void UIRenderer::scrollPositionUp()
 
 void UIRenderer::drawCompassAndLocationScreen(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        char battery[12], sats[12] = "--", altitude[24] = "--", headingText[24] = "--";
+        ModernViews::batteryText(battery);
+        const bool fixed = config.position.fixed_position;
+        const auto mode = config.position.gps_mode;
+        const bool active = mode == meshtastic_Config_PositionConfig_GpsMode_ENABLED;
+        const bool locked = active && gpsStatus && gpsStatus->getIsConnected() && gpsStatus->getHasLock();
+        const char *statusText = fixed ? "Fixed" : (locked ? "Fix acquired" : (active ? "Searching" : "GPS off"));
+        if (mode == meshtastic_Config_PositionConfig_GpsMode_NOT_PRESENT && !fixed)
+            statusText = "No GPS";
+        if (locked)
+            snprintf(sats, sizeof(sats), "%u", static_cast<unsigned>(gpsStatus->getNumSatellites()));
+        if ((locked || fixed) && gpsStatus) {
+            const auto meters = gpsStatus->getAltitude();
+            const bool imperial = config.display.units == meshtastic_Config_DisplayConfig_DisplayUnits_IMPERIAL;
+            snprintf(altitude, sizeof(altitude), "%ld %s", imperial ? lround(meters * METERS_TO_FEET) : static_cast<long>(meters),
+                     imperial ? "ft" : "m");
+        }
+        float heading = 0.0f;
+        if ((screen->hasHeading() || locked || fixed) &&
+            CompassRenderer::getHeadingRadians(gpsStatus ? DegD(gpsStatus->getLatitude()) : 0,
+                                               gpsStatus ? DegD(gpsStatus->getLongitude()) : 0, heading))
+            snprintf(headingText, sizeof(headingText), "%03d deg",
+                     (static_cast<int>(lround(heading * RAD_TO_DEG)) % 360 + 360) % 360);
+        ModernViews::gps({display, x, y}, battery, statusText, sats, altitude, headingText);
+        if ((locked || fixed) && gpsStatus) {
+            display->setFont(ArialMT_Plain_10);
+            UIRenderer::drawGpsCoordinates(display, x + 7, y + 119, gpsStatus, "line1");
+            UIRenderer::drawGpsCoordinates(display, x + 126, y + 119, gpsStatus, "line2");
+        }
+        return;
+    }
+#endif
     display->clear();
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     display->setFont(FONT_SMALL);
@@ -2095,6 +2321,18 @@ static uint32_t lastFrameChangeTime = 0;
 constexpr uint32_t ICON_DISPLAY_DURATION_MS = 2000;
 constexpr uint32_t ICON_DISPLAY_DURATION_MS_COMPACT = 1000;
 
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+static NavigationWheel::State wheelState;
+
+unsigned UIRenderer::navigationWheelRefreshHz()
+{
+    const auto now = millis();
+    if (!wheelState.visible(now) || NotificationRenderer::isOverlayBannerShowing())
+        return 0;
+    return wheelState.spinning(now) ? 25 : 10;
+}
+#endif
+
 void UIRenderer::notifyScreenWoke()
 {
     lastFrameChangeTime = millis();
@@ -2114,6 +2352,27 @@ void UIRenderer::drawNavigationBar(OLEDDisplay *display, OLEDDisplayUiState *sta
     if (state->frameState == IN_TRANSITION && state->transitionFrameTarget < screen->indicatorIcons.size()) {
         frameToHighlight = state->transitionFrameTarget;
     }
+
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        const auto &icons = screen->indicatorIcons;
+        if (!screen->isShowingNormalScreen() || screen->hasModalModule() ||
+            NotificationRenderer::isOverlayBannerShowing() || frameToHighlight >= icons.size()) {
+            wheelState = {};
+            return;
+        }
+        const auto now = millis();
+        wheelState.select(frameToHighlight, icons.size(), now);
+        const auto *icon = icons[frameToHighlight];
+        const bool modernHeader = icon == icon_home || icon == icon_mail || icon == icon_nodes || icon == icon_list ||
+                                  icon == icon_compass || icon == icon_radio || icon == icon_system || icon == icon_node ||
+                                  (icon == digital_icon_clock && !uiconfig.is_clockface_analog);
+        const int wheelX = modernHeader ? NavigationWheel::headerX : (display->getWidth() - NavigationWheel::width) / 2;
+        const int wheelY = modernHeader ? 0 : display->getHeight() - NavigationWheel::height;
+        NavigationWheel::draw(display, wheelX, wheelY, wheelState, now, icons.data());
+        return;
+    }
+#endif
 
     // Detect frame change and record time
     if (frameToHighlight != lastFrameIndex) {

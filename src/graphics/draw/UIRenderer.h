@@ -51,6 +51,9 @@ class UIRenderer
     // Compact panels: called when the screen turns back on, so the intro splash replays even
     // though drawNavigationBar itself never ran while the screen (and its OSThread) was off.
     static void notifyScreenWoke();
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    static unsigned navigationWheelRefreshHz();
+#endif
 
     // screen frames
     // First two pointers are self explanatory

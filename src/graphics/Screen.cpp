@@ -1255,6 +1255,11 @@ int32_t Screen::runOnce()
     }
 #endif
 
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (showingNormalScreen)
+        desiredFramerate = std::max(desiredFramerate, static_cast<uint32_t>(UIRenderer::navigationWheelRefreshHz()));
+#endif
+
     if (targetFramerate != desiredFramerate && ui->getUiState()->frameState == FIXED) {
         // oldFrameState = ui->getUiState()->frameState;
         targetFramerate = desiredFramerate;

@@ -1,5 +1,6 @@
 #include "configuration.h"
 #if HAS_SCREEN
+#include "ModernViewData.h"
 #include "CompassRenderer.h"
 #include "NodeDB.h"
 #include "NodeListRenderer.h"
@@ -816,9 +817,65 @@ void drawNodeListScreen(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t
 // =============================
 
 #ifndef USE_EINK
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+static void drawModernPeerList(OLEDDisplay *display, int16_t x, int16_t y, bool location)
+{
+    const ModernViews::Page page{display, x, y};
+    char battery[12];
+    ModernViews::batteryText(battery);
+    ModernViews::peers(page, location, battery);
+    const auto self = nodeDB->getNodeNum();
+    int count = 0;
+    for (size_t i = 0; i < nodeDB->getNumMeshNodes(); ++i) {
+        const auto *node = nodeDB->getMeshNodeByIndex(i);
+        if (node && node->num != self)
+            ++count;
+    }
+    scrollIndex = std::min(scrollIndex, std::max(0, (count - 1) / 2));
+    int index = 0;
+    display->setFont(ArialMT_Plain_16);
+    for (size_t i = 0; i < nodeDB->getNumMeshNodes(); ++i) {
+        auto *node = nodeDB->getMeshNodeByIndex(i);
+        if (!node || node->num == self)
+            continue;
+        const int row = index++ - scrollIndex * 2;
+        if (row < 0)
+            continue;
+        if (row >= 2)
+            break;
+        const auto name = getSafeNodeName(display, node, location ? 94 : 143);
+        char detail[24], right[24], hops[16] = "";
+        if (location) {
+            ModernViews::peerPosition(node, detail, sizeof(detail), right, sizeof(right));
+        } else {
+            ModernViews::ageText(node->last_heard, detail, sizeof(detail));
+            snprintf(right, sizeof(right), "--");
+            if (node->last_heard && !nodeInfoLiteViaMqtt(node))
+                snprintf(right, sizeof(right), "%+.1f dB", node->snr);
+            if (node->has_hops_away)
+                snprintf(hops, sizeof(hops), "%u hops", static_cast<unsigned>(node->hops_away));
+        }
+        ModernViews::peerRow(page, row, location, name.c_str(), detail, right, hops);
+    }
+    if (!count)
+        page.text(7, 53, 226, "No peers heard", ArialMT_Plain_24);
+    if (count > 2) {
+        char pages[20];
+        snprintf(pages, sizeof(pages), "%d / %d", scrollIndex + 1, (count + 1) / 2);
+        page.text(165, 116, 68, pages, ArialMT_Plain_16, true);
+    }
+}
+#endif
+
 // Node list for Last Heard and Hop Signal views
 void drawDynamicListScreen_Nodes(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        drawModernPeerList(display, x, y, false);
+        return;
+    }
+#endif
     // Static variables to track mode and duration
     static ListMode_Node lastRenderedMode = MODE_COUNT_NODE;
     static unsigned long modeStartTime = 0;
@@ -855,6 +912,12 @@ void drawDynamicListScreen_Nodes(OLEDDisplay *display, OLEDDisplayUiState *state
 // Node list for Distance and Bearings views
 void drawDynamicListScreen_Location(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        drawModernPeerList(display, x, y, true);
+        return;
+    }
+#endif
     // Static variables to track mode and duration
     static ListMode_Location lastRenderedMode = MODE_COUNT_LOCATION;
     static unsigned long modeStartTime = 0;

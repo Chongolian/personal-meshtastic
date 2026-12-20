@@ -1,5 +1,6 @@
 #include "configuration.h"
 #if HAS_SCREEN
+#include "ModernViewData.h"
 #include "../Screen.h"
 #include "DebugRenderer.h"
 #include "FSCommon.h"
@@ -25,6 +26,7 @@
 #endif
 
 #include <DisplayFormatters.h>
+#include <algorithm>
 #include <RadioLibInterface.h>
 #include <target_specific.h>
 
@@ -135,6 +137,29 @@ void drawFrameWiFi(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, i
 // ****************************
 void drawLoRaFocused(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        char battery[12], mode[32], frequency[32];
+        ModernViews::batteryText(battery);
+        if (config.lora.use_preset)
+            snprintf(mode, sizeof(mode), "%s", DisplayFormatters::getModemPresetDisplayName(config.lora.modem_preset, false, true));
+        else
+            snprintf(mode, sizeof(mode), "BW%u SF%u CR%u", static_cast<unsigned>(config.lora.bandwidth),
+                     static_cast<unsigned>(config.lora.spread_factor), static_cast<unsigned>(config.lora.coding_rate));
+        const auto slot = config.lora.channel_num;
+        const auto freq = RadioLibInterface::instance ? RadioLibInterface::instance->getFreq() : 0.0f;
+        if (freq > 0 && slot)
+            snprintf(frequency, sizeof(frequency), "%.3f MHz / slot %u", freq, static_cast<unsigned>(slot));
+        else if (freq > 0)
+            snprintf(frequency, sizeof(frequency), "%.3f MHz", freq);
+        else
+            snprintf(frequency, sizeof(frequency), "Frequency unavailable");
+        const int percent = std::clamp(static_cast<int>(airTime->channelUtilizationPercent() + 0.5f), 0, 100);
+        ModernViews::radio({display, x, y}, battery, myRegion ? myRegion->name : "Unset", mode, frequency, percent,
+                           config.lora.tx_enabled);
+        return;
+    }
+#endif
     display->clear();
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     display->setFont(FONT_SMALL);
@@ -312,6 +337,25 @@ void drawLoRaFocused(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x,
 // ****************************
 void drawSystemScreen(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (ModernViews::enabled(display)) {
+        char battery[12], uptime[24];
+        ModernViews::batteryText(battery);
+        getUptimeStr(millis(), "", uptime, sizeof(uptime));
+        const auto total = memGet.getHeapSize();
+        const auto free = memGet.getFreeHeap();
+        const int percent = total && free < total ? ((total - free) * 100) / total : 0;
+        const char *connection = "No client connected";
+        if (service->api_state == service->STATE_SERIAL)
+            connection = "Client via USB";
+        else if (service->api_state == service->STATE_BLE)
+            connection = "Client via Bluetooth";
+        else if (isAPIConnected(service->api_state))
+            connection = "Client connected";
+        ModernViews::system({display, x, y}, battery, optstr(APP_VERSION), uptime, connection, percent);
+        return;
+    }
+#endif
     display->clear();
     display->setFont(FONT_SMALL);
     display->setTextAlignment(TEXT_ALIGN_LEFT);

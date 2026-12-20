@@ -1,6 +1,7 @@
 #include "configuration.h"
 #if HAS_SCREEN
 #include "MessageRenderer.h"
+#include "ModernViewData.h"
 
 // Core includes
 #include "Channels.h"
@@ -40,6 +41,35 @@ namespace MessageRenderer
 
 static std::vector<std::string> cachedLines;
 static std::vector<int> cachedHeights;
+static bool modernMessages(OLEDDisplay *display)
+{
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    return ModernViews::enabled(display);
+#else
+    return false;
+#endif
+}
+
+static int messageFontHeight(OLEDDisplay *display)
+{
+    return modernMessages(display) ? ArialMT_Plain_24[1] + 1 : FONT_HEIGHT_SMALL;
+}
+
+static void drawMessageHeader(OLEDDisplay *display, int16_t x, int16_t y, const char *title)
+{
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (modernMessages(display)) {
+        char battery[12];
+        ModernViews::batteryText(battery);
+        display->setColor(BLACK);
+        display->fillRect(x, y, 240, 28);
+        ModernViews::Page{display, x, y}.header(title, battery);
+        return;
+    }
+#endif
+    graphics::drawCommonHeader(display, x, y, title);
+}
+
 static bool manualScrolling = false;
 
 // Scroll state (file scope so we can reset on new message)
@@ -86,7 +116,7 @@ void scrollDown()
 
 void drawStringWithEmotes(OLEDDisplay *display, int x, int y, const std::string &line, const Emote *emotes, int emoteCount)
 {
-    graphics::EmoteRenderer::drawStringWithEmotes(display, x, y, line, FONT_HEIGHT_SMALL, emotes, emoteCount);
+    graphics::EmoteRenderer::drawStringWithEmotes(display, x, y, line, messageFontHeight(display), emotes, emoteCount);
 }
 
 // Reset scroll state when new messages arrive
@@ -337,15 +367,15 @@ static void registerRoundedBubbleFillRegion(int x, int y, int w, int h, int radi
 }
 #endif
 
-static int getDrawnLinePixelBottom(int lineTopY, const std::string &line, bool isHeaderLine)
+static int getDrawnLinePixelBottom(int lineTopY, const std::string &line, bool isHeaderLine, int fontHeight)
 {
     if (isHeaderLine) {
-        return lineTopY + (FONT_HEIGHT_SMALL - 1);
+        return lineTopY + (fontHeight - 1);
     }
 
-    const int tallest = graphics::EmoteRenderer::analyzeLine(nullptr, line, FONT_HEIGHT_SMALL, emotes, numEmotes).tallestHeight;
+    const int tallest = graphics::EmoteRenderer::analyzeLine(nullptr, line, fontHeight, emotes, numEmotes).tallestHeight;
 
-    const int lineHeight = std::max(FONT_HEIGHT_SMALL, tallest);
+    const int lineHeight = std::max(fontHeight, tallest);
     const int iconTop = lineTopY + (lineHeight - tallest) / 2;
 
     return iconTop + tallest - 1;
@@ -436,13 +466,19 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
 
     display->clear();
     display->setTextAlignment(TEXT_ALIGN_LEFT);
-    display->setFont(FONT_SMALL);
+    const bool modern = modernMessages(display);
+    const int fontHeight = messageFontHeight(display);
+    display->setFont(modern ? ArialMT_Plain_24 : FONT_SMALL);
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+    if (modern)
+        ModernViews::Page{display, x, y}.colors(0, 0, 240, 135, ModernViews::white);
+#endif
     const bool compactPanel = graphics::isCompactPanel(display);
     // Compact panels: no bottom nav row anymore (see UIRenderer::drawNavigationBar), full height available.
     const int navHeight = compactPanel ? 0 : FONT_HEIGHT_SMALL + BASEUI_BELOW_HEADER_MARGIN + BASEUI_HEADER_MARGIN;
     const int scrollBottom = SCREEN_HEIGHT - navHeight;
     // Rounded screens start the body below the header margin; getTextPositions(display)[1] + BASEUI_BELOW_HEADER_MARGIN
-    const int contentTop = compactPanel ? 0 : navHeight;
+    const int contentTop = modern ? 32 : (compactPanel ? 0 : navHeight);
     const int usableHeight = compactPanel ? scrollBottom - contentTop : scrollBottom;
     constexpr int LEFT_MARGIN = 2 + BASEUI_BODY_LR_MARGIN;
     constexpr int RIGHT_MARGIN = 2 + BASEUI_BODY_LR_MARGIN;
@@ -499,8 +535,9 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
         }
 
         // Still in ALL mode and no messages at all → show placeholder
-        graphics::drawCommonHeader(display, x, y, titleStr);
+        drawMessageHeader(display, x, y, titleStr);
         didReset = false;
+        display->setFont(modern ? ArialMT_Plain_24 : FONT_SMALL);
         const char *messageString = "No messages";
         int center_text = (SCREEN_WIDTH / 2) - (display->getStringWidth(messageString) / 2);
         display->drawString(center_text, getTextPositions(display)[2], messageString);
@@ -728,7 +765,7 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
 
     // Cache lines and heights
     cachedLines.swap(allLines);
-    cachedHeights = calculateLineHeights(cachedLines, emotes, isHeader);
+    cachedHeights = calculateLineHeights(cachedLines, emotes, isHeader, fontHeight);
     if (compactPanel) {
         for (size_t i = 0; i < cachedHeights.size(); ++i) {
             if (isHeader[i]) {
@@ -829,7 +866,7 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
                 }
                 topY = visualTop - BUBBLE_PAD_Y;
             }
-            int visualBottom = getDrawnLinePixelBottom(lineTop[b.end], cachedLines[b.end], isHeader[b.end]);
+            int visualBottom = getDrawnLinePixelBottom(lineTop[b.end], cachedLines[b.end], isHeader[b.end], fontHeight);
             int bottomY = visualBottom + BUBBLE_PAD_Y;
 
             // On high-res screens, keep a 1px gap under the header
@@ -885,6 +922,12 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
             if (bubbleX + bubbleW > rightEdge)
                 bubbleW = std::max(1, rightEdge - bubbleX);
 
+#if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
+            if (modern && bubbleW > 2 && bubbleH > 2) {
+                ModernViews::messageCard(display, bubbleX, topY, bubbleW, bubbleH, b.mine);
+                continue;
+            }
+#endif
             // Draw rounded rectangle bubble
             if (bubbleW > BUBBLE_RADIUS * 2 && bubbleH > BUBBLE_RADIUS * 2) {
                 const int r = BUBBLE_RADIUS;
@@ -960,12 +1003,12 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
                 } else {
                     headerX = contentLeft + textIndent;
                 }
-                graphics::UIRenderer::drawStringWithEmotes(display, headerX, lineY, cachedLines[i].c_str(), FONT_HEIGHT_SMALL, 1,
+                graphics::UIRenderer::drawStringWithEmotes(display, headerX, lineY, cachedLines[i].c_str(), fontHeight, 1,
                                                            true);
 
                 if (!compactPanel) {
                     // Draw underline just under header text
-                    int underlineY = lineY + FONT_HEIGHT_SMALL;
+                    int underlineY = lineY + fontHeight;
 
                     int underlineW = w;
                     int maxW = rightEdge - headerX;
@@ -1018,7 +1061,7 @@ void drawTextMessageFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16
     // Draw scrollbar
     drawMessageScrollbar(display, usableHeight, totalHeight, finalScroll, contentTop);
     if (!compactPanel) {
-        graphics::drawCommonHeader(display, x, y, titleStr);
+        drawMessageHeader(display, x, y, titleStr);
     }
     graphics::drawCommonFooter(display, x, y);
 }
@@ -1071,8 +1114,10 @@ std::vector<std::string> generateLines(OLEDDisplay *display, const char *headerS
     return lines;
 }
 std::vector<int> calculateLineHeights(const std::vector<std::string> &lines, const Emote *emotes,
-                                      const std::vector<bool> &isHeaderVec)
+                                      const std::vector<bool> &isHeaderVec, int fontHeight)
 {
+    if (fontHeight <= 0)
+        fontHeight = FONT_HEIGHT_SMALL;
     // Tunables for layout control
     constexpr int HEADER_UNDERLINE_GAP = 0; // space between underline and first body line
     constexpr int HEADER_UNDERLINE_PIX = 1; // underline thickness (1px row drawn)
@@ -1086,11 +1131,11 @@ std::vector<int> calculateLineHeights(const std::vector<std::string> &lines, con
     lineMetrics.reserve(lines.size());
 
     for (const auto &line : lines) {
-        lineMetrics.push_back(graphics::EmoteRenderer::analyzeLine(nullptr, line, FONT_HEIGHT_SMALL, emotes, numEmotes));
+        lineMetrics.push_back(graphics::EmoteRenderer::analyzeLine(nullptr, line, fontHeight, emotes, numEmotes));
     }
 
     for (size_t idx = 0; idx < lines.size(); ++idx) {
-        const int baseHeight = FONT_HEIGHT_SMALL;
+        const int baseHeight = fontHeight;
         int lineHeight = baseHeight;
 
         const int tallestEmote = lineMetrics[idx].tallestHeight;
@@ -1102,7 +1147,7 @@ std::vector<int> calculateLineHeights(const std::vector<std::string> &lines, con
             lineHeight = baseHeight + HEADER_UNDERLINE_PIX + HEADER_UNDERLINE_GAP;
         } else {
             // Base spacing for normal lines
-            int desiredBody = baseHeight + BODY_LINE_LEADING;
+            int desiredBody = baseHeight + (fontHeight > FONT_HEIGHT_SMALL ? -1 : BODY_LINE_LEADING);
 
             if (hasEmote) {
                 // Emote line: add overshoot + bottom padding
