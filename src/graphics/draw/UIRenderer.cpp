@@ -1345,7 +1345,6 @@ void UIRenderer::drawFavoriteNode(OLEDDisplay *display, OLEDDisplayUiState *stat
 static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
 {
     using namespace TFTPalette;
-    constexpr uint16_t navy = rgb565(10, 16, 29);
     constexpr uint16_t header = rgb565(16, 26, 43);
     constexpr uint16_t mint = rgb565(151, 244, 196);
     constexpr uint16_t muted = rgb565(181, 201, 219);
@@ -1357,34 +1356,42 @@ static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
     auto right = [&](int edge, int top, const char *value) {
         display->drawString(x + edge - display->getStringWidth(value), y + top, value);
     };
+    auto fit = [&](int left, int top, int width, const char *value, const uint8_t *preferred, const uint8_t *fallback) {
+        display->setFont(preferred);
+        if (display->getStringWidth(value) > width)
+            display->setFont(fallback);
+        char clipped[48];
+        UIRenderer::truncateStringWithEmotes(display, value, clipped, sizeof(clipped), width);
+        display->drawString(x + left, y + top, clipped);
+    };
     display->setColor(WHITE);
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     region(0, 0, 240, 135, White);
     region(0, 0, 240, 22, White, header);
     display->drawHorizontalLine(x, y + 22, 240);
-    display->drawVerticalLine(x + 120, y + 29, 60);
+    display->drawVerticalLine(x + 120, y + 30, 57);
     display->drawHorizontalLine(x + 6, y + 92, 228);
-    display->drawHorizontalLine(x + 6, y + 116, 228);
+    display->drawHorizontalLine(x + 6, y + 114, 228);
     region(0, 22, 240, 1, divider);
-    region(120, 29, 1, 60, divider);
+    region(120, 30, 1, 57, divider);
     region(6, 92, 228, 1, divider);
-    region(6, 116, 228, 1, divider);
+    region(6, 114, 228, 1, divider);
 
     char text[48];
-    display->setFont(FONT_SMALL_LOCAL);
+    display->setFont(FONT_SMALL);
     const bool hasBattery = powerStatus && powerStatus->getHasBattery();
     if (hasBattery) {
         const int percent = powerStatus->getBatteryChargePercent();
-        const int fill = computeChannelUtilizationFill(percent, 12);
-        display->drawRect(x + 6, y + 7, 16, 9);
-        display->fillRect(x + 22, y + 9, 2, 5);
+        const int fill = computeChannelUtilizationFill(percent, 13);
+        display->drawRect(x + 6, y + 6, 17, 10);
+        display->fillRect(x + 23, y + 8, 2, 6);
         if (fill > 0)
-            display->fillRect(x + 8, y + 9, fill, 5);
-        region(6, 7, 18, 9, percent < 20 ? amber : mint, header);
+            display->fillRect(x + 8, y + 8, fill, 6);
+        region(6, 6, 19, 10, percent < 20 ? amber : mint, header);
         snprintf(text, sizeof(text), powerStatus->getIsCharging() ? "%d%%+" : "%d%%", percent);
-        display->drawString(x + 28, y + 5, text);
+        display->drawString(x + 28, y + 1, text);
     } else {
-        display->drawString(x + 6, y + 5, powerStatus && powerStatus->getHasUSB() ? "USB" : "--");
+        display->drawString(x + 6, y + 1, powerStatus && powerStatus->getHasUSB() ? "USB" : "--");
     }
 
     const uint32_t time = getValidTime(RTCQuality::RTCQualityDevice, true);
@@ -1395,7 +1402,13 @@ static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
             snprintf(text, sizeof(text), "%d:%02d%c", hour % 12 == 0 ? 12 : hour % 12, minute, hour >= 12 ? 'p' : 'a');
         else
             snprintf(text, sizeof(text), "%d:%02d", hour, minute);
-        right(234, 5, text);
+        const int clockWidth = hasUnreadMessage ? 36 : 51;
+        if (display->getStringWidth(text) > clockWidth) {
+            display->setFont(FONT_SMALL_LOCAL);
+            right(234, 5, text);
+        } else {
+            right(234, 1, text);
+        }
     }
     if (hasUnreadMessage) {
         display->drawRect(x + 183, y + 7, 12, 8);
@@ -1410,11 +1423,11 @@ static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
     const int nameLeft = std::min((240 - nameWidth) / 2, NavigationWheel::headerX - nameWidth);
     display->drawString(x + nameLeft, y + 2, shortName);
 
-    display->setFont(FONT_SMALL_LOCAL);
-    display->drawString(x + 7, y + 27, "GPS");
-    display->drawString(x + 128, y + 27, "MESH");
-    region(6, 27, 110, 13, mint);
-    region(127, 27, 107, 13, mint);
+    display->setFont(FONT_SMALL);
+    display->drawString(x + 7, y + 24, "GPS");
+    display->drawString(x + 128, y + 24, "MESH");
+    region(6, 24, 110, 17, mint);
+    region(127, 24, 107, 17, mint);
     const char *gpsLabel = "No GPS";
     text[0] = '\0';
 #if HAS_GPS
@@ -1422,14 +1435,14 @@ static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
     const bool fixed = config.position.fixed_position;
     const bool locked = gpsStatus && gpsStatus->getIsConnected() && gpsStatus->getHasLock();
     if (fixed || (gpsMode == meshtastic_Config_PositionConfig_GpsMode_ENABLED && locked)) {
-        gpsLabel = fixed ? "Fixed position" : "Fix acquired";
+        gpsLabel = fixed ? "Fixed" : "Fix";
         const int32_t altitude = gpsStatus ? gpsStatus->getAltitude() : localPosition.altitude;
         const bool imperial = config.display.units == meshtastic_Config_DisplayConfig_DisplayUnits_IMPERIAL;
         const long displayedAltitude = imperial ? lround(altitude * METERS_TO_FEET) : altitude;
         if (fixed)
             snprintf(text, sizeof(text), "%ld %s", displayedAltitude, imperial ? "ft" : "m");
         else
-            snprintf(text, sizeof(text), "%u sats  /  %ld %s", static_cast<unsigned>(gpsStatus->getNumSatellites()),
+            snprintf(text, sizeof(text), "%u sats / %ld %s", static_cast<unsigned>(gpsStatus->getNumSatellites()),
                      displayedAltitude, imperial ? "ft" : "m");
     } else if (gpsMode == meshtastic_Config_PositionConfig_GpsMode_ENABLED) {
         gpsLabel = "Searching";
@@ -1437,17 +1450,13 @@ static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
         gpsLabel = "GPS off";
     }
 #endif
-    display->setFont(FONT_SMALL);
-    display->drawString(x + 7, y + 42, gpsLabel);
-    display->setFont(FONT_SMALL_LOCAL);
-    display->drawString(x + 7, y + 63, text);
-    region(6, 63, 110, 13, muted);
+    fit(7, 42, 110, gpsLabel, ArialMT_Plain_24, FONT_SMALL);
+    fit(7, 72, 110, text, FONT_SMALL, FONT_SMALL_LOCAL);
+    region(6, 72, 110, 19, muted);
 
     const int online = nodeStatus ? nodeStatus->getNumOnline() : 0;
     snprintf(text, sizeof(text), "%d online", online > 0 ? online - 1 : 0);
-    display->setFont(FONT_SMALL);
-    display->drawString(x + 128, y + 42, text);
-    display->setFont(FONT_SMALL_LOCAL);
+    fit(128, 42, 108, text, ArialMT_Plain_24, FONT_SMALL);
     const auto self = nodeDB->getNodeNum();
     uint32_t newestHeard = 0;
     char peerName[24] = "";
@@ -1459,52 +1468,52 @@ static void drawModernHome(OLEDDisplay *display, int16_t x, int16_t y)
         }
     }
     if (newestHeard) {
-        snprintf(text, sizeof(text), "Last heard: %s", peerName);
-        char clipped[48];
-        UIRenderer::truncateStringWithEmotes(display, text, clipped, sizeof(clipped), 106);
-        display->drawString(x + 128, y + 63, clipped);
         const uint32_t now = getTime();
         if (time && now >= newestHeard) {
             const unsigned minutes = (now - newestHeard) / 60;
             if (minutes == 0)
-                snprintf(text, sizeof(text), "Just now");
+                snprintf(text, sizeof(text), "%s / now", peerName);
             else if (minutes < 60)
-                snprintf(text, sizeof(text), "%u min ago", minutes);
+                snprintf(text, sizeof(text), "%s / %um", peerName, minutes);
             else if (minutes < 1440)
-                snprintf(text, sizeof(text), "%u h ago", minutes / 60);
+                snprintf(text, sizeof(text), "%s / %uh", peerName, minutes / 60);
             else
-                snprintf(text, sizeof(text), "%u d ago", minutes / 1440);
-            display->drawString(x + 128, y + 76, text);
+                snprintf(text, sizeof(text), "%s / %ud", peerName, minutes / 1440);
+        } else {
+            snprintf(text, sizeof(text), "Heard: %s", peerName);
         }
     } else {
-        display->drawString(x + 128, y + 63, "No peers heard");
+        snprintf(text, sizeof(text), "No peers heard");
     }
-    region(127, 63, 107, 26, muted);
+    fit(128, 72, 106, text, FONT_SMALL, FONT_SMALL_LOCAL);
+    region(127, 72, 109, 19, muted);
 
+    display->setFont(FONT_SMALL);
     if (config.lora.tx_enabled) {
-        display->drawString(x + 7, y + 98, "Channel use");
+        display->drawString(x + 7, y + 93, "Channel use");
         const int utilization = static_cast<int>(airTime->channelUtilizationPercent() + 0.5f);
         const int percent = utilization < 0 ? 0 : (utilization > 100 ? 100 : utilization);
-        const int fill = computeChannelUtilizationFill(percent, 113);
+        const int fill = computeChannelUtilizationFill(percent, 73);
         const uint16_t accent = percent >= 60 ? Red : (percent >= 35 ? amber : mint);
-        display->drawRect(x + 79, y + 103, 117, 7);
-        region(79, 103, 117, 7, divider);
+        display->drawRect(x + 105, y + 99, 77, 10);
+        region(105, 99, 77, 10, divider);
         if (fill > 0) {
-            display->fillRect(x + 81, y + 105, fill, 3);
-            region(81, 105, fill, 3, accent);
+            display->fillRect(x + 107, y + 101, fill, 6);
+            region(107, 101, fill, 6, accent);
         }
         snprintf(text, sizeof(text), "%d%%", percent);
-        right(233, 98, text);
-        region(202, 98, 32, 13, accent);
+        right(233, 93, text);
+        region(189, 93, 45, 19, accent);
     } else {
-        display->drawString(x + 7, y + 98, "Transmit disabled");
-        region(6, 98, 228, 13, amber);
+        display->drawString(x + 7, y + 93, "Transmit disabled");
+        region(6, 93, 228, 19, amber);
     }
 
-    display->drawString(x + 7, y + 120, myRegion ? myRegion->name : "UNSET");
+    fit(7, 115, 105, myRegion ? myRegion->name : "UNSET", FONT_SMALL, FONT_SMALL_LOCAL);
+    display->setFont(FONT_SMALL);
     getUptimeStr(millis(), "Up ", text, sizeof(text));
-    right(233, 120, text);
-    region(6, 120, 228, 13, muted);
+    right(233, 115, text);
+    region(6, 115, 228, 19, muted);
     display->setFont(FONT_SMALL);
 }
 #endif
@@ -2323,13 +2332,16 @@ constexpr uint32_t ICON_DISPLAY_DURATION_MS_COMPACT = 1000;
 
 #if defined(HELTEC_MESH_NODE_T114) && defined(MODERN_HOME)
 static NavigationWheel::State wheelState;
+static bool wheelInHeader = false;
 
 unsigned UIRenderer::navigationWheelRefreshHz()
 {
     const auto now = millis();
-    if (!wheelState.visible(now) || NotificationRenderer::isOverlayBannerShowing())
+    if (NotificationRenderer::isOverlayBannerShowing() || !wheelState.visible(now, wheelInHeader))
         return 0;
-    return wheelState.spinning(now) ? 25 : 10;
+    if (wheelState.spinning(now))
+        return 25;
+    return wheelInHeader ? 0 : 10;
 }
 #endif
 
@@ -2359,6 +2371,7 @@ void UIRenderer::drawNavigationBar(OLEDDisplay *display, OLEDDisplayUiState *sta
         if (!screen->isShowingNormalScreen() || screen->hasModalModule() ||
             NotificationRenderer::isOverlayBannerShowing() || frameToHighlight >= icons.size()) {
             wheelState = {};
+            wheelInHeader = false;
             return;
         }
         const auto now = millis();
@@ -2367,9 +2380,10 @@ void UIRenderer::drawNavigationBar(OLEDDisplay *display, OLEDDisplayUiState *sta
         const bool modernHeader = icon == icon_home || icon == icon_mail || icon == icon_nodes || icon == icon_list ||
                                   icon == icon_compass || icon == icon_radio || icon == icon_system || icon == icon_node ||
                                   (icon == digital_icon_clock && !uiconfig.is_clockface_analog);
+        wheelInHeader = modernHeader;
         const int wheelX = modernHeader ? NavigationWheel::headerX : (display->getWidth() - NavigationWheel::width) / 2;
         const int wheelY = modernHeader ? 0 : display->getHeight() - NavigationWheel::height;
-        NavigationWheel::draw(display, wheelX, wheelY, wheelState, now, icons.data());
+        NavigationWheel::draw(display, wheelX, wheelY, wheelState, now, icons.data(), wheelInHeader);
         return;
     }
 #endif

@@ -34,19 +34,22 @@ struct State {
     }
 
     uint32_t elapsed(uint32_t now) const { return now - changedAt; }
-    bool visible(uint32_t now) const { return count > 1 && elapsed(now) < visibleMs; }
+    bool visible(uint32_t now, bool persistent = false) const
+    {
+        return count > 1 && (persistent || elapsed(now) < visibleMs);
+    }
     bool spinning(uint32_t now) const { return direction != 0 && elapsed(now) < spinMs; }
 };
 
 inline void draw(OLEDDisplay *display, int x, int y, const State &state, uint32_t now,
-                 const uint8_t *const *icons)
+                 const uint8_t *const *icons, bool persistent = false)
 {
     using namespace TFTPalette;
     constexpr uint16_t background = rgb565(16, 26, 43);
     constexpr uint16_t outline = rgb565(87, 124, 146);
     constexpr uint16_t inactive = rgb565(174, 194, 207);
     constexpr uint16_t selected = rgb565(151, 244, 196);
-    if (!state.visible(now))
+    if (!state.visible(now, persistent))
         return;
 
     display->setColor(BLACK);
@@ -80,7 +83,7 @@ inline void draw(OLEDDisplay *display, int x, int y, const State &state, uint32_
         const auto *icon = icons[(state.current + offset + state.count) % state.count];
         if (!icon)
             continue;
-        const bool focus = offset == 0 && elapsed >= spinMs / 2;
+        const bool focus = offset == 0 && elapsed >= static_cast<int>(spinMs / 2);
         if (focus) {
             const int chipX = x + left - 1;
             const int chipY = y + top - 1;
